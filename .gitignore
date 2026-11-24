@@ -1,0 +1,30 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+.env
+pharmacy.db
+prescriptions/
+*.log
+
+# Flutter
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+
+# Android signing (NEVER commit)
+android/key.properties
+*.jks
+*.keystore
+
+# Windows
+*.exe
+*.pdb
+*.ilk
+
+# OS
+.DS_Store
+Thumbs.db
