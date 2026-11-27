@@ -8,11 +8,9 @@ if DATABASE_URL.startswith("sqlite"):
     connect_args = {"check_same_thread": False}
     engine = create_engine(DATABASE_URL, connect_args=connect_args)
 else:
-    # For Neon/Postgres, enforce SSL and add connection health checks
-    connect_args = {"sslmode": "require"}
+    # For Neon/Postgres using pg8000, we do NOT pass sslmode here.
     engine = create_engine(
         DATABASE_URL,
-        connect_args=connect_args,
         pool_pre_ping=True,  # Checks connection health before use
         pool_recycle=300,    # Recycle connections every 5 minutes
     )
