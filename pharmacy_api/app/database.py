@@ -3,16 +3,15 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from .config import DATABASE_URL
 
-# Handle SQLite vs PostgreSQL (Neon)
 if DATABASE_URL.startswith("sqlite"):
     connect_args = {"check_same_thread": False}
     engine = create_engine(DATABASE_URL, connect_args=connect_args)
 else:
-    # For Neon/Postgres using pg8000, we do NOT pass sslmode here.
+    # NO sslmode here for pg8000
     engine = create_engine(
         DATABASE_URL,
-        pool_pre_ping=True,  # Checks connection health before use
-        pool_recycle=300,    # Recycle connections every 5 minutes
+        pool_pre_ping=True,
+        pool_recycle=300,
     )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
