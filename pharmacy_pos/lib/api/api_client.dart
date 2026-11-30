@@ -723,7 +723,7 @@ class ApiClient {
     // ============================================================
   // AI — INVOICE EXTRACTION
   // ============================================================
-  static Future<Map<String, dynamic>> extractInvoice(String filePath) async {
+   static Future<Map<String, dynamic>> extractInvoice(Uint8List bytes, String filename) async {
     final uri = _uri('/ai/extract-invoice');
     final request = http.MultipartRequest('POST', uri);
 
@@ -731,7 +731,9 @@ class ApiClient {
     if (token != null) {
       request.headers['Authorization'] = 'Bearer $token';
     }
-    request.files.add(await http.MultipartFile.fromPath('file', filePath));
+    
+    // Use fromBytes instead of fromPath for Web compatibility
+    request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
 
     final streamed = await request.send();
     final response = await http.Response.fromStream(streamed);

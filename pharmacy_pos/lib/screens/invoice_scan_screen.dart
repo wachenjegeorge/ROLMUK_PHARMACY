@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../api/api_client.dart';
@@ -14,6 +14,7 @@ class InvoiceScanScreen extends StatefulWidget {
 
 class _InvoiceScanScreenState extends State<InvoiceScanScreen> {
   XFile? _image;
+  Uint8List? _imageBytes;
   bool _processing = false;
   Map<String, dynamic>? _result;
 
@@ -25,18 +26,21 @@ class _InvoiceScanScreenState extends State<InvoiceScanScreen> {
       imageQuality: 88,
     );
     if (picked == null) return;
+    
+    final bytes = await picked.readAsBytes();
     setState(() {
       _image = picked;
+      _imageBytes = bytes;
       _result = null;
     });
     await _extract();
   }
 
   Future<void> _extract() async {
-    if (_image == null) return;
+    if (_imageBytes == null) return;
     setState(() => _processing = true);
     try {
-      final result = await ApiClient.extractInvoice(_image!.path);
+      final result = await ApiClient.extractInvoice(_imageBytes!, _image!.name);
       if (!mounted) return;
       setState(() => _result = result);
     } catch (e) {
@@ -65,7 +69,7 @@ class _InvoiceScanScreenState extends State<InvoiceScanScreen> {
       body: LoadingOverlay(
         visible: _processing,
         message: 'Reading invoice with AI…',
-        child: _image == null ? _buildStart() : _buildPreview(),
+        child: _imageBytes == null ? _buildStart() : _buildPreview(),
       ),
     );
   }
@@ -134,7 +138,7 @@ class _InvoiceScanScreenState extends State<InvoiceScanScreen> {
           height: 140,
           width: double.infinity,
           color: Colors.black12,
-          child: Image.file(File(_image!.path), fit: BoxFit.contain),
+          child: Image.memory(_imageBytes!, fit: BoxFit.contain), // Fixed for Web
         ),
         Expanded(
           child: _result == null

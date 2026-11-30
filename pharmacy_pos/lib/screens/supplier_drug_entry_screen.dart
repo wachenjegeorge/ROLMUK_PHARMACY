@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -10,6 +9,7 @@ import '../models/drug_class.dart';
 import '../models/drug_molecule.dart';
 import '../theme.dart';
 import 'invoice_scan_screen.dart';
+
 // ============================================================
 // COLUMN WIDTHS
 // ============================================================
@@ -144,6 +144,9 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
 
   TabController? _tabController;
   final TextEditingController _invoiceController = TextEditingController();
+  
+  // Fixed: Added ScrollController for the horizontal table
+  final ScrollController _horizontalController = ScrollController();
 
   String? _selectedSupplier;
   List<String> _suppliers = [];
@@ -165,6 +168,7 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
 
   @override
   void dispose() {
+    _horizontalController.dispose(); // Fixed: Dispose scroll controller
     _tabController?.dispose();
     _invoiceController.dispose();
     for (var r in _rows) r.dispose();
@@ -182,8 +186,6 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
     }
   }
 
-  /// Ensures at least [_minEmptyTail] empty rows exist at the bottom.
-  /// Must be called inside setState.
   void _ensureEmptyTail() {
     int empty = 0;
     for (int i = _rows.length - 1; i >= 0; i--) {
@@ -197,7 +199,7 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
   }
 
   void _onCellChanged() {
-    if (!mounted) return;
+    if (!mounted) return; // Fixed: mounted check
     setState(() => _ensureEmptyTail());
   }
 
@@ -247,15 +249,17 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
         molMap[c.id] = await ApiClient.fetchDrugMolecules(c.id);
       }
 
+      if (!mounted) return; // Fixed: mounted check
       setState(() {
         _suppliers = suppliers.map((s) => s.name).toList()..sort();
         _classes = classes;
         _moleculesByClass.addAll(molMap);
       });
     } catch (e) {
+      if (!mounted) return; // Fixed: mounted check
       _showError('Failed to load lookups: $e');
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -263,14 +267,67 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
     if (_selectedSupplier == null) return;
     setState(() => _loading = true);
     try {
-      final products =
-          await ApiClient.fetchProductsBySupplier(_selectedSupplier!);
+      final products = await ApiClient.fetchProductsBySupplier(_selectedSupplier!);
+      if (!mounted) return; // Fixed: mounted check
       setState(() => _supplierProducts = products);
     } catch (e) {
+      if (!mounted) return; // Fixed: mounted check
       _showError('Failed to load supplier products: $e');
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
+  }
+
+  // ------------------------------------------------------------
+  // AI SCANNING
+  // ------------------------------------------------------------
+  Future<void> _scanInvoice() async {
+    final result = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(builder: (_) => const InvoiceScanScreen()),
+    );
+    if (result == null) return;
+
+    final aiSupplier = (result['supplier_name'] as String?)?.trim();
+    if (aiSupplier != null && _suppliers.contains(aiSupplier) && _selectedSupplier == null) {
+      setState(() => _selectedSupplier = aiSupplier);
+      _loadSupplierProducts();
+    }
+
+    final invoiceNum = (result['invoice_number'] as String?)?.trim();
+    if (invoiceNum != null && invoiceNum.isNotEmpty && _invoiceController.text.isEmpty) {
+      _invoiceController.text = invoiceNum;
+    }
+
+    final items = (result['items'] as List? ?? []).cast<Map<String, dynamic>>();
+    final newRows = <SheetRow>[];
+    for (final item in items) {
+      final row = SheetRow();
+      row.productName.text = (item['product_name'] as String?) ?? '';
+      row.category = (item['category'] as String?) ?? 'Drug';
+      row.quantity.text = '${item['quantity'] ?? ''}';
+      row.buyingPrice.text = '${item['buying_price'] ?? ''}';
+      row.sellingPrice.text = (item['selling_price'] != null) ? '${item['selling_price']}' : '';
+      row.batchNumber.text = (item['batch_number'] as String?) ?? '';
+      row.expiryDate.text = (item['expiry_date'] as String?) ?? '';
+      row.barcode.text = (item['barcode'] as String?) ?? '';
+      newRows.add(row);
+    }
+
+    if (!mounted) return;
+    setState(() {
+      final filled = _rows.where((r) => r.hasContent).toList();
+      for (final r in _rows) {
+        if (!r.hasContent) r.dispose();
+      }
+      _rows
+        ..clear()
+        ..addAll(filled)
+        ..addAll(newRows);
+      _ensureEmptyTail();
+    });
+
+    _showSuccess('${newRows.length} item(s) extracted — please review & set selling prices');
   }
 
   // ------------------------------------------------------------
@@ -286,9 +343,8 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
       if (picked == null || picked.files.isEmpty) return;
 
       final file = picked.files.first;
-      final bytes = file.bytes ??
-          (file.path != null ? File(file.path!).readAsBytesSync() : null);
-      if (bytes == null) throw Exception('Cannot read file');
+      final bytes = file.bytes;
+      if (bytes == null) throw Exception('Cannot read file bytes');
 
       setState(() => _loading = true);
       final excel = xls.Excel.decodeBytes(bytes);
@@ -298,8 +354,7 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
       for (var i = 1; i < sheet.maxRows; i++) {
         final r = sheet.row(i);
         if (r.isEmpty) continue;
-        final hasData = r.any(
-            (c) => c?.value?.toString().trim().isNotEmpty ?? false);
+        final hasData = r.any((c) => c?.value?.toString().trim().isNotEmpty ?? false);
         if (!hasData) continue;
 
         final row = SheetRow();
@@ -320,6 +375,7 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
         parsed.add(row);
       }
 
+      if (!mounted) return;
       setState(() {
         for (var old in _rows) old.dispose();
         _rows.clear();
@@ -329,65 +385,12 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
       });
       _showSuccess('Loaded ${parsed.length} rows');
     } catch (e) {
+      if (!mounted) return;
       _showError('Failed to parse Excel: $e');
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
-  Future<void> _scanInvoice() async {
-  final result = await Navigator.push<Map<String, dynamic>>(
-    context,
-    MaterialPageRoute(builder: (_) => const InvoiceScanScreen()),
-  );
-  if (result == null) return;
-
-  // Auto-fill supplier if AI found one matching our list
-  final aiSupplier = (result['supplier_name'] as String?)?.trim();
-  if (aiSupplier != null && _suppliers.contains(aiSupplier) && _selectedSupplier == null) {
-    setState(() => _selectedSupplier = aiSupplier);
-    _loadSupplierProducts();
-  }
-
-  // Auto-fill invoice number
-  final invoiceNum = (result['invoice_number'] as String?)?.trim();
-  if (invoiceNum != null && invoiceNum.isNotEmpty && _invoiceController.text.isEmpty) {
-    _invoiceController.text = invoiceNum;
-  }
-
-  // Convert AI items into SheetRows
-  final items = (result['items'] as List? ?? []).cast<Map<String, dynamic>>();
-  final newRows = <SheetRow>[];
-  for (final item in items) {
-    final row = SheetRow();
-    row.productName.text = (item['product_name'] as String?) ?? '';
-    row.category = (item['category'] as String?) ?? 'Drug';
-    row.quantity.text = '${item['quantity'] ?? ''}';
-    row.buyingPrice.text = '${item['buying_price'] ?? ''}';
-    row.sellingPrice.text = (item['selling_price'] != null)
-        ? '${item['selling_price']}'
-        : '';
-    row.batchNumber.text = (item['batch_number'] as String?) ?? '';
-    row.expiryDate.text = (item['expiry_date'] as String?) ?? '';
-    row.barcode.text = (item['barcode'] as String?) ?? '';
-    // Note: classId/moleculeId stay null — pharmacist must pick for 'Drug' rows
-    newRows.add(row);
-  }
-
-  setState(() {
-    // Replace all currently-empty tail rows with the new ones, keep filled rows
-    final filled = _rows.where((r) => r.hasContent).toList();
-    for (final r in _rows) {
-      if (!r.hasContent) r.dispose();
-    }
-    _rows
-      ..clear()
-      ..addAll(filled)
-      ..addAll(newRows);
-    _ensureEmptyTail();
-  });
-
-  _showSuccess('${newRows.length} item(s) extracted — please review & set selling prices');
-}
 
   Future<void> _exportExcel() async {
     final real = _rows.where((r) => r.hasContent).toList();
@@ -432,13 +435,12 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
 
       final savePath = await FilePicker.platform.saveFile(
         dialogTitle: 'Save invoice sheet',
-        fileName:
-            'invoice_${_selectedSupplier ?? "supplier"}_${DateFormat("yyyyMMdd").format(DateTime.now())}.xlsx',
+        fileName: 'invoice_${_selectedSupplier ?? "supplier"}_${DateFormat("yyyyMMdd").format(DateTime.now())}.xlsx',
         type: FileType.custom,
         allowedExtensions: ['xlsx'],
         bytes: bytes,
       );
-      if (savePath != null) _showSuccess('Saved to $savePath');
+      if (savePath != null) _showSuccess('Saved invoice sheet');
     } catch (e) {
       _showError('Export failed: $e');
     }
@@ -547,6 +549,7 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
       final items = real.map((r) => r.toJson(_selectedSupplier!, invoiceNo)).toList();
       final result = await ApiClient.bulkImportProducts(items);
 
+      if (!mounted) return; // Fixed: mounted check
       _showSummary(
         processed: real.length,
         productsCreated: result['products_created'] ?? 0,
@@ -555,9 +558,10 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
         errors: (result['errors'] as List?)?.cast<String>() ?? [],
       );
     } catch (e) {
+      if (!mounted) return; // Fixed: mounted check
       _showError('Import failed: $e');
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
       _loadSupplierProducts();
     }
   }
@@ -662,9 +666,6 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
     );
   }
 
-  // ------------------------------------------------------------
-  // HEADER BAR
-  // ------------------------------------------------------------
   Widget _headerBar() {
     return Container(
       padding: EdgeInsets.all(12),
@@ -734,9 +735,6 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
     );
   }
 
-  // ------------------------------------------------------------
-  // ADD PRODUCTS TAB
-  // ------------------------------------------------------------
   Widget _addProductsTab() {
     return Column(
       children: [
@@ -754,15 +752,15 @@ class _SupplierDrugEntryScreenState extends State<SupplierDrugEntryScreen>
       child: Row(
         children: [
           OutlinedButton.icon(
-  onPressed: _scanInvoice,
-  icon: const Icon(Icons.document_scanner, size: 18),
-  label: const Text('Scan Invoice'),
-  style: OutlinedButton.styleFrom(
-    foregroundColor: AppTheme.primary,
-    side: const BorderSide(color: AppTheme.primary),
-  ),
-),
-const SizedBox(width: 8),
+            onPressed: _scanInvoice,
+            icon: const Icon(Icons.document_scanner, size: 18),
+            label: const Text('Scan Invoice'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.primary,
+              side: const BorderSide(color: AppTheme.primary),
+            ),
+          ),
+          const SizedBox(width: 8),
           OutlinedButton.icon(
             onPressed: _importExcel,
             icon: Icon(Icons.upload_file, size: 18),
@@ -793,15 +791,14 @@ const SizedBox(width: 8),
     );
   }
 
-  // ------------------------------------------------------------
-  // TABLE
-  // ------------------------------------------------------------
   Widget _buildTable() {
     return LayoutBuilder(
       builder: (context, constraints) {
         return Scrollbar(
+          controller: _horizontalController, // Fixed: Added ScrollController
           thumbVisibility: true,
           child: SingleChildScrollView(
+            controller: _horizontalController, // Fixed: Added ScrollController
             scrollDirection: Axis.horizontal,
             child: SizedBox(
               width: _totalW,
@@ -884,7 +881,6 @@ const SizedBox(width: 8),
       ),
       child: Row(
         children: [
-          // Row number
           SizedBox(
             width: _wRow,
             child: Center(
@@ -898,11 +894,7 @@ const SizedBox(width: 8),
               ),
             ),
           ),
-
-          // Name
           _cell(_wName, _text(r.productName, 'Name')),
-
-          // Category
           _cell(
             _wCat,
             _dropdown<String>(
@@ -919,8 +911,6 @@ const SizedBox(width: 8),
               },
             ),
           ),
-
-          // Class
           _cell(
             _wClass,
             _dropdown<int>(
@@ -937,8 +927,6 @@ const SizedBox(width: 8),
               },
             ),
           ),
-
-          // Molecule
           _cell(
             _wMol,
             _dropdown<int>(
@@ -952,8 +940,7 @@ const SizedBox(width: 8),
                 final list = _moleculesByClass[r.classId] ?? [];
                 return list
                     .firstWhere((m) => m.id == v,
-                        orElse: () =>
-                            DrugMolecule(id: -1, classId: 0, name: '—'))
+                        orElse: () => DrugMolecule(id: -1, classId: 0, name: '—'))
                     .name;
               },
               onChanged: (v) {
@@ -962,26 +949,12 @@ const SizedBox(width: 8),
               },
             ),
           ),
-
-          // Barcode
           _cell(_wBarcode, _text(r.barcode, 'Barcode')),
-
-          // Batch
           _cell(_wBatch, _text(r.batchNumber, 'Batch')),
-
-          // Quantity
           _cell(_wQty, _text(r.quantity, 'Qty', number: true)),
-
-          // Expiry
           _cell(_wExpiry, _text(r.expiryDate, 'YYYY-MM-DD')),
-
-          // Buying
           _cell(_wBuy, _text(r.buyingPrice, 'Buy', decimal: true)),
-
-          // Selling
           _cell(_wSell, _text(r.sellingPrice, 'Sell', decimal: true)),
-
-          // VAT toggle
           _cell(
             _wVat,
             Center(
@@ -995,8 +968,6 @@ const SizedBox(width: 8),
               ),
             ),
           ),
-
-          // Controlled toggle
           _cell(
             _wCtrl,
             Center(
@@ -1010,11 +981,7 @@ const SizedBox(width: 8),
               ),
             ),
           ),
-
-          // Max allowed
           _cell(_wMax, _text(r.maxAllowed, 'Max', number: true)),
-
-          // Delete
           SizedBox(
             width: _wDel,
             child: IconButton(
@@ -1147,9 +1114,6 @@ const SizedBox(width: 8),
     );
   }
 
-  // ------------------------------------------------------------
-  // VIEW PRODUCTS TAB
-  // ------------------------------------------------------------
   Widget _viewProductsTab() {
     if (_loading && _supplierProducts.isEmpty) {
       return Center(child: CircularProgressIndicator());
@@ -1197,14 +1161,17 @@ const SizedBox(width: 8),
     );
   }
 
-  // ------------------------------------------------------------
-  // HELPERS
-  // ------------------------------------------------------------
-  void _showError(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg), backgroundColor: Colors.red),
-      );
+  void _showError(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: Colors.red),
+    );
+  }
 
-  void _showSuccess(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg), backgroundColor: Colors.green),
-      );
+  void _showSuccess(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: Colors.green),
+    );
+  }
 }
