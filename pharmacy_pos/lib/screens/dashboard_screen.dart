@@ -51,10 +51,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   void _startBadgeTimer() {
     _refreshPendingCount();
-    _badgeTimer = Timer.periodic(
-      const Duration(seconds: 30),
-      (_) => _refreshPendingCount(),
-    );
+    _badgeTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshPendingCount());
   }
 
   Future<void> _refreshPendingCount() async {
@@ -65,9 +62,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final carts = await ApiClient.fetchPendingCarts();
       if (!mounted) return;
       setState(() => _pendingCartCount = carts.length);
-    } catch (_) {
-      // silent — badge is a nice-to-have
-    }
+    } catch (_) {}
   }
 
   @override
@@ -75,60 +70,129 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final authService = Provider.of<AuthService>(context);
     final role = authService.role ?? 'cashier';
     final screens = _getScreens(role);
-
-    // Guard: if role changed and index is out of range
+    final navItems = _getNavItems(role);
+    
     final safeIndex = _selectedIndex < screens.length ? _selectedIndex : 0;
+    final isDesktop = MediaQuery.of(context).size.width > 850;
 
+    // Responsive Layout
     return Scaffold(
+      drawer: !isDesktop ? _buildMobileDrawer(context, role) : null,
       appBar: AppBar(
-        title: Text(role == 'admin' ? 'Rolmuk — Supervisor' : 'Rolmuk POS'),
+        title: Text(_getScreenTitle(role, safeIndex)),
+        leading: !isDesktop ? Builder(
+          builder: (ctx) => IconButton(
+            icon: const Icon(Icons.menu_rounded),
+            onPressed: () => Scaffold.of(ctx).openDrawer(),
+          ),
+        ) : null,
         actions: [
           IconButton(
-            icon: Icon(Icons.person),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (ctx) => ProfileScreen()),
-              );
-            },
+            icon: const Icon(Icons.person_outline_rounded),
+            tooltip: 'Profile',
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProfileScreen())),
           ),
           IconButton(
-            icon: Icon(Icons.logout),
+            icon: const Icon(Icons.logout_rounded),
+            tooltip: 'Logout',
             onPressed: () async {
               _badgeTimer?.cancel();
               await authService.logout();
-              Navigator.pushReplacementNamed(context, '/login');
+              if (mounted) Navigator.pushReplacementNamed(context, '/login');
             },
           ),
+          const SizedBox(width: 8),
         ],
-        leading: Builder(
-          builder: (ctx) => IconButton(
-            icon: Icon(Icons.menu),
-            onPressed: () => Scaffold.of(ctx).openDrawer(),
-          ),
-        ),
       ),
-      drawer: _buildDrawer(context, role),
-      body: screens[safeIndex],
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: safeIndex,
-        onTap: (index) => setState(() => _selectedIndex = index),
-        type: BottomNavigationBarType.fixed,
-        selectedItemColor: AppTheme.primaryColor,
-        unselectedItemColor: Colors.grey[700],
-        selectedLabelStyle: TextStyle(fontWeight: FontWeight.bold),
-        unselectedLabelStyle: TextStyle(fontWeight: FontWeight.normal),
-        backgroundColor: Colors.white,
-        elevation: 8,
-        items: _getNavItems(role),
-      ),
+      body: isDesktop
+          ? Row(
+              children: [
+                // Desktop Navigation Rail
+                NavigationRail(
+                  selectedIndex: safeIndex,
+                  onDestinationSelected: (i) => setState(() => _selectedIndex = i),
+                  backgroundColor: Colors.white,
+                  extended: MediaQuery.of(context).size.width > 1200,
+                  leading: const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: Icon(Icons.local_pharmacy_rounded, color: AppTheme.primary, size: 32),
+                  ),
+                  labelType: MediaQuery.of(context).size.width > 1200 
+                      ? NavigationRailLabelType.none 
+                      : NavigationRailLabelType.all,
+                  destinations: navItems.map((item) => NavigationRailDestination(
+                    icon: item.icon,
+                    selectedIcon: IconTheme(
+                      data: const IconThemeData(color: AppTheme.primary),
+                      child: item.icon,
+                    ),
+                    label: Text(item.label?? ""),
+                  )).toList(),
+                ),
+                const VerticalDivider(thickness: 1, width: 1, color: Color(0xFFF1F5F9)),
+                // Desktop Main Content
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 300),
+                    child: KeyedSubtree(
+                      key: ValueKey<int>(safeIndex),
+                      child: screens[safeIndex],
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              child: KeyedSubtree(
+                key: ValueKey<int>(safeIndex),
+                child: screens[safeIndex],
+              ),
+            ),
+      // Mobile Bottom Navigation
+      bottomNavigationBar: !isDesktop
+          ? Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                boxShadow: [
+                  BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 20, offset: const Offset(0, -5)),
+                ],
+              ),
+              child: SafeArea(
+                child: BottomNavigationBar(
+                  currentIndex: safeIndex,
+                  onTap: (index) => setState(() => _selectedIndex = index),
+                  type: BottomNavigationBarType.fixed,
+                  selectedItemColor: AppTheme.primary,
+                  unselectedItemColor: AppTheme.textSecondary,
+                  showSelectedLabels: true,
+                  showUnselectedLabels: true,
+                  selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
+                  unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 11),
+                  elevation: 0,
+                  backgroundColor: Colors.transparent,
+                  items: navItems,
+                ),
+              ),
+            )
+          : null,
     );
   }
 
-  // ============================================================
-  // DRAWER
-  // ============================================================
-  Drawer _buildDrawer(BuildContext context, String role) {
+  String _getScreenTitle(String role, int index) {
+    if (role == 'admin') {
+      const titles = ['Supervisor', 'Inventory', 'Reports', 'Users', 'Drugs'];
+      return titles[index];
+    } else if (role == 'cashier') {
+      const titles = ['Home', 'Pending Carts', 'OTC Sale', 'Agent', 'History'];
+      return titles[index];
+    } else {
+      const titles = ['Home', 'Inventory', 'Prepare Cart', 'Pending Carts', 'Customers'];
+      return titles[index];
+    }
+  }
+
+  Drawer _buildMobileDrawer(BuildContext context, String role) {
     final isAdmin = role == 'admin';
     final canManageStock = role == 'admin' || role == 'pharmacist' || role == 'agrovet';
     final canProcessReturns = role == 'admin' || role == 'pharmacist' || role == 'cashier';
@@ -138,176 +202,102 @@ class _DashboardScreenState extends State<DashboardScreen> {
         padding: EdgeInsets.zero,
         children: [
           DrawerHeader(
-            decoration: BoxDecoration(color: AppTheme.primaryColor),
+            decoration: const BoxDecoration(color: AppTheme.primary),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                Icon(
-                  isAdmin ? Icons.supervisor_account : Icons.local_pharmacy,
-                  size: 40,
-                  color: Colors.white,
-                ),
-                SizedBox(height: 8),
-                Text(
-                  isAdmin ? 'Supervisor' : 'Rolmuk Pharmacy POS',
-                  style: TextStyle(color: Colors.white, fontSize: 18),
-                ),
-                Text(role.toUpperCase(),
-                    style: TextStyle(color: Colors.white70)),
+                Icon(isAdmin ? Icons.supervisor_account_rounded : Icons.local_pharmacy_rounded, size: 48, color: Colors.white),
+                const SizedBox(height: 8),
+                Text(isAdmin ? 'Supervisor' : 'Rolmuk Pharmacy POS', style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700)),
+                Text(role.toUpperCase(), style: TextStyle(color: Colors.white.withOpacity(0.8))),
               ],
             ),
           ),
-
-          // ===== SHIFT (all non-admin roles) =====
           ListTile(
-            leading: Icon(
-              isAdmin ? Icons.dashboard_customize : Icons.receipt_long,
-              color: AppTheme.primaryColor,
-            ),
-            title: Text(isAdmin ? 'Shift Monitor' : 'Z-Report / Shift'),
-            subtitle: Text(
-              isAdmin
-                  ? 'Live shifts across all staff'
-                  : 'Start, track & close your shift',
-            ),
+            leading: const Icon(Icons.dashboard_customize_rounded, color: AppTheme.primary),
+            title: const Text('Shift Monitor / Z-Report'),
             onTap: () {
               Navigator.pop(context);
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => isAdmin
-                      ? SupervisorDashboardScreen()
-                      : ZReportScreen(),
-                ),
-              ).then((_) => _refreshPendingCount());
+              Navigator.push(context, MaterialPageRoute(builder: (_) => isAdmin ? SupervisorDashboardScreen() : ZReportScreen()));
             },
           ),
-
-          // ===== EXPIRY (admin, pharmacist, agrovet, cashier — useful for all) =====
           ListTile(
-            leading: Icon(Icons.warning_amber_rounded,
-                color: Colors.red.shade700),
-            title: Text('Expiry Alerts'),
+            leading: const Icon(Icons.warning_amber_rounded, color: AppTheme.danger),
+            title: const Text('Expiry Alerts'),
             onTap: () {
               Navigator.pop(context);
-              Navigator.push(context,
-                  MaterialPageRoute(builder: (_) => ExpiryAlertsScreen()));
+              Navigator.push(context, MaterialPageRoute(builder: (_) => ExpiryAlertsScreen()));
             },
           ),
-
-          // ===== STOCK TAKE (admin, pharmacist, agrovet) =====
-          if (canManageStock)
-            ListTile(
-              leading: Icon(Icons.fact_check_outlined,
-                  color: Colors.blue.shade700),
-              title: Text('Stock Take'),
-              subtitle: Text('Physical count & reconciliation'),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => StockTakeScreen()));
-              },
-            ),
-          Divider(height: 1),
-
-          // ===== SUPPLIER / PROCUREMENT (admin, pharmacist, agrovet) =====
           if (canManageStock) ...[
             ListTile(
-              leading: Icon(Icons.business),
-              title: Text('Suppliers'),
+              leading: const Icon(Icons.fact_check_outlined, color: AppTheme.info),
+              title: const Text('Stock Take'),
               onTap: () {
                 Navigator.pop(context);
-                Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => SuppliersScreen()));
+                Navigator.push(context, MaterialPageRoute(builder: (_) => StockTakeScreen()));
               },
             ),
             ListTile(
-              leading: Icon(Icons.shopping_cart),
-              title: Text('Purchase Orders'),
+              leading: const Icon(Icons.business_rounded),
+              title: const Text('Suppliers'),
               onTap: () {
                 Navigator.pop(context);
-                Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => PurchaseOrdersScreen()));
+                Navigator.push(context, MaterialPageRoute(builder: (_) => SuppliersScreen()));
               },
             ),
             ListTile(
-              leading: Icon(Icons.upload_file),
-              title: Text('Upload Prescriptions'),
+              leading: const Icon(Icons.shopping_cart_rounded),
+              title: const Text('Purchase Orders'),
               onTap: () {
                 Navigator.pop(context);
-                Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => PrescriptionUploadScreen()));
+                Navigator.push(context, MaterialPageRoute(builder: (_) => PurchaseOrdersScreen()));
               },
             ),
             ListTile(
-              leading: Icon(Icons.table_chart),
-              title: Text('Bulk Drug Import'),
-              subtitle: Text('Add multiple drugs from supplier invoice'),
+              leading: const Icon(Icons.table_chart_rounded),
+              title: const Text('Bulk Import'),
               onTap: () {
                 Navigator.pop(context);
-                Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => BulkImportScreen()));
+                Navigator.push(context, MaterialPageRoute(builder: (_) => BulkImportScreen()));
               },
             ),
-            Divider(height: 1),
           ],
-
-          // ===== RETURNS (admin, pharmacist, cashier) =====
           if (canProcessReturns)
             ListTile(
-              leading: Icon(Icons.assignment_return),
-              title: Text('Returns & Refunds'),
+              leading: const Icon(Icons.assignment_return_rounded),
+              title: const Text('Returns & Refunds'),
               onTap: () {
                 Navigator.pop(context);
-                Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => ReturnsScreen()));
+                Navigator.push(context, MaterialPageRoute(builder: (_) => ReturnsScreen()));
               },
             ),
-
-          // ===== REPORTS: P&L + Sales History (admin, pharmacist) =====
           if (role == 'admin' || role == 'pharmacist') ...[
             ListTile(
-              leading: Icon(Icons.history),
-              title: Text('Sales History'),
+              leading: const Icon(Icons.history_rounded),
+              title: const Text('Sales History'),
               onTap: () {
                 Navigator.pop(context);
-                Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => SalesHistoryScreen()));
+                Navigator.push(context, MaterialPageRoute(builder: (_) => SalesHistoryScreen()));
               },
             ),
             ListTile(
-              leading: Icon(Icons.attach_money),
-              title: Text('Profit & Loss'),
+              leading: const Icon(Icons.attach_money_rounded),
+              title: const Text('Profit & Loss'),
               onTap: () {
                 Navigator.pop(context);
-                Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => ProfitLossScreen()));
+                Navigator.push(context, MaterialPageRoute(builder: (_) => ProfitLossScreen()));
               },
             ),
           ],
-
-          // ===== ADVANCED REPORTS (admin only) =====
           if (isAdmin) ...[
             ListTile(
-              leading: Icon(Icons.insights),
-              title: Text('Advanced Reports'),
-              subtitle: Text('Top sellers, dead stock, valuation'),
+              leading: const Icon(Icons.insights_rounded),
+              title: const Text('Advanced Reports'),
               onTap: () {
                 Navigator.pop(context);
-                Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => AdvancedReportsScreen()));
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.shopping_bag_outlined),
-              title: Text('All Pending Carts'),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(context,
-                    MaterialPageRoute(builder: (_) => CartsScreen()));
+                Navigator.push(context, MaterialPageRoute(builder: (_) => AdvancedReportsScreen()));
               },
             ),
           ],
@@ -316,9 +306,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // ============================================================
-  // SCREENS — 5 max per role
-  // ============================================================
   List<Widget> _getScreens(String role) {
     switch (role) {
       case 'admin':
@@ -349,8 +336,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       default:
         return [
           HomeDashboardScreen(role: role),
-          CartsScreen(), // PRIMARY work surface
-          PosScreen(), // OTC / Direct Sale
+          CartsScreen(),
+          PosScreen(),
           AgentTransactionsScreen(),
           SalesHistoryScreen(),
         ];
@@ -361,46 +348,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
     switch (role) {
       case 'admin':
         return const [
-          BottomNavigationBarItem(
-              icon: Icon(Icons.dashboard_customize), label: 'Supervisor'),
-          BottomNavigationBarItem(
-              icon: Icon(Icons.inventory), label: 'Inventory'),
-          BottomNavigationBarItem(icon: Icon(Icons.receipt), label: 'Reports'),
-          BottomNavigationBarItem(icon: Icon(Icons.people), label: 'Users'),
-          BottomNavigationBarItem(
-              icon: Icon(Icons.medication), label: 'Drugs'),
+          BottomNavigationBarItem(icon: Icon(Icons.space_dashboard_rounded), label: 'Supervisor'),
+          BottomNavigationBarItem(icon: Icon(Icons.inventory_2_rounded), label: 'Inventory'),
+          BottomNavigationBarItem(icon: Icon(Icons.receipt_long_rounded), label: 'Reports'),
+          BottomNavigationBarItem(icon: Icon(Icons.people_rounded), label: 'Users'),
+          BottomNavigationBarItem(icon: Icon(Icons.medication_rounded), label: 'Drugs'),
         ];
       case 'pharmacist':
       case 'agrovet':
         return [
-          const BottomNavigationBarItem(
-              icon: Icon(Icons.dashboard), label: 'Home'),
-          const BottomNavigationBarItem(
-              icon: Icon(Icons.inventory), label: 'Inventory'),
-          const BottomNavigationBarItem(
-              icon: Icon(Icons.assignment_add), label: 'Prepare'),
-          BottomNavigationBarItem(
-            icon: _buildCartIcon(),
-            label: 'Carts',
-          ),
-          const BottomNavigationBarItem(
-              icon: Icon(Icons.people), label: 'Customers'),
+          const BottomNavigationBarItem(icon: Icon(Icons.dashboard_rounded), label: 'Home'),
+          const BottomNavigationBarItem(icon: Icon(Icons.inventory_2_rounded), label: 'Inventory'),
+          const BottomNavigationBarItem(icon: Icon(Icons.edit_note_rounded), label: 'Prepare'),
+          BottomNavigationBarItem(icon: _buildCartIcon(), label: 'Carts'),
+          const BottomNavigationBarItem(icon: Icon(Icons.people_alt_rounded), label: 'Customers'),
         ];
       case 'cashier':
       default:
         return [
-          const BottomNavigationBarItem(
-              icon: Icon(Icons.dashboard), label: 'Home'),
-          BottomNavigationBarItem(
-            icon: _buildCartIcon(),
-            label: 'Carts',
-          ),
-          const BottomNavigationBarItem(
-              icon: Icon(Icons.point_of_sale), label: 'OTC Sale'),
-          const BottomNavigationBarItem(
-              icon: Icon(Icons.account_balance), label: 'Agent'),
-          const BottomNavigationBarItem(
-              icon: Icon(Icons.history), label: 'History'),
+          const BottomNavigationBarItem(icon: Icon(Icons.dashboard_rounded), label: 'Home'),
+          BottomNavigationBarItem(icon: _buildCartIcon(), label: 'Carts'),
+          const BottomNavigationBarItem(icon: Icon(Icons.point_of_sale_rounded), label: 'OTC Sale'),
+          const BottomNavigationBarItem(icon: Icon(Icons.account_balance_rounded), label: 'Agent'),
+          const BottomNavigationBarItem(icon: Icon(Icons.history_rounded), label: 'History'),
         ];
     }
   }
@@ -408,12 +378,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _buildCartIcon() {
     if (_pendingCartCount > 0) {
       return Badge(
-        label: Text('$_pendingCartCount',
-            style: TextStyle(color: Colors.white, fontSize: 10)),
-        backgroundColor: Colors.red,
-        child: Icon(Icons.shopping_cart),
+        label: Text('$_pendingCartCount', style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+        backgroundColor: AppTheme.danger,
+        child: const Icon(Icons.shopping_cart_rounded),
       );
     }
-    return Icon(Icons.shopping_cart);
+    return const Icon(Icons.shopping_cart_rounded);
   }
 }

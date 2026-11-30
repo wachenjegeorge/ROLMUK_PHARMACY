@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart'; // Fixed: added for image upload
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config.dart';
 import '../models/agent_transaction.dart';
@@ -23,12 +24,8 @@ import '../models/expense.dart';
 import '../models/supervisor_overview.dart';
 
 class ApiClient {
-  // Set once in main() so 401 responses can bounce to /login.
   static GlobalKey<NavigatorState>? navigatorKey;
 
-  // ============================================================
-  // CORE HTTP HELPERS
-  // ============================================================
   static String get baseUrl => AppConfig.apiBaseUrl;
 
   static Future<String?> _getToken() async {
@@ -81,8 +78,6 @@ class ApiClient {
     return _handle(response);
   }
 
-  /// For endpoints whose request body is a bare JSON array
-  /// (e.g. POST /products/bulk_import).
   static Future<dynamic> postList(String path, List body) async {
     final response = await http.post(
       _uri(path),
@@ -107,7 +102,6 @@ class ApiClient {
   }
 
   static dynamic _handle(http.Response response) {
-    // Force logout on expired/invalid token.
     if (response.statusCode == 401) {
       _forceLogout();
       throw ApiException(401, 'Session expired. Please log in again.');
@@ -133,6 +127,47 @@ class ApiClient {
   }
 
   // ============================================================
+  // AI — INVOICE EXTRACTION (FIXED FOR WEB)
+  // ============================================================
+  static Future<Map<String, dynamic>> extractInvoice(Uint8List bytes, String filename) async {
+    final uri = _uri('/ai/extract-invoice');
+    final request = http.MultipartRequest('POST', uri);
+
+    final token = await _getToken();
+    if (token != null) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+
+    // Detect MIME type from filename
+    final ext = filename.split('.').last.toLowerCase();
+    MediaType type = MediaType('image', 'jpeg');
+    if (ext == 'png') type = MediaType('image', 'png');
+    if (ext == 'webp') type = MediaType('image', 'webp');
+
+    request.files.add(http.MultipartFile.fromBytes(
+      'file',
+      bytes,
+      filename: filename,
+      contentType: type,
+    ));
+
+    final streamed = await request.send();
+    final response = await http.Response.fromStream(streamed);
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+    String msg = 'Extraction failed (${response.statusCode})';
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map && decoded['detail'] != null) {
+        msg = decoded['detail'].toString();
+      }
+    } catch (_) {}
+    throw ApiException(response.statusCode, msg);
+  }
+
+  // ============================================================
   // AUTH
   // ============================================================
   static Future<Map<String, dynamic>> login(
@@ -151,9 +186,7 @@ class ApiClient {
   // ============================================================
   static Future<List<User>> fetchUsers() async {
     final data = await get('/users/');
-    return (data as List)
-        .map((e) => User.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => User.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<User> createUser({
@@ -213,9 +246,7 @@ class ApiClient {
     if (supplier != null && supplier.isNotEmpty) query['supplier'] = supplier;
 
     final data = await get('/products/', query: query);
-    return (data as List)
-        .map((e) => Product.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => Product.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<List<Product>> fetchProductsBySupplier(String supplier) async {
@@ -340,9 +371,7 @@ class ApiClient {
 
   static Future<List<ProductBatch>> fetchBatches(int productId) async {
     final data = await get('/products/$productId/batches');
-    return (data as List)
-        .map((e) => ProductBatch.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => ProductBatch.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<List<Map<String, dynamic>>> fetchLowStock() async {
@@ -351,7 +380,7 @@ class ApiClient {
   }
 
   // ============================================================
-  // BULK IMPORT  (body is a bare JSON array — matches backend)
+  // BULK IMPORT
   // ============================================================
   static Future<Map<String, dynamic>> bulkImportProducts(
     List<Map<String, dynamic>> items,
@@ -392,9 +421,7 @@ class ApiClient {
     if (toDate != null) query['to_date'] = toDate;
 
     final data = await get('/sales/', query: query);
-    return (data as List)
-        .map((e) => Sale.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => Sale.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<Sale> fetchSale(int saleId) async {
@@ -418,9 +445,7 @@ class ApiClient {
 
   static Future<List<Cart>> fetchPendingCarts() async {
     final data = await get('/carts/pending');
-    return (data as List)
-        .map((e) => Cart.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => Cart.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<Cart> fetchCart(int cartId) async {
@@ -463,9 +488,7 @@ class ApiClient {
     if (category != null) query['category'] = category;
     if (shiftId != null) query['shift_id'] = shiftId.toString();
     final data = await get('/expenses/', query: query);
-    return (data as List)
-        .map((e) => Expense.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => Expense.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<Expense> createExpense({
@@ -518,9 +541,7 @@ class ApiClient {
   // ============================================================
   static Future<List<AgentTransaction>> fetchAgentTransactions() async {
     final data = await get('/agent/transactions/');
-    return (data as List)
-        .map((e) => AgentTransaction.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => AgentTransaction.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<AgentTransaction> createAgentTransaction({
@@ -547,9 +568,7 @@ class ApiClient {
     final query = <String, String>{};
     if (search != null && search.isNotEmpty) query['search'] = search;
     final data = await get('/customers/', query: query);
-    return (data as List)
-        .map((e) => Customer.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => Customer.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<Customer> createCustomer({
@@ -588,9 +607,7 @@ class ApiClient {
     if (fromDate != null) query['from_date'] = fromDate;
     if (toDate != null) query['to_date'] = toDate;
     final data = await get('/customers/visits', query: query);
-    return (data as List)
-        .map((e) => CustomerVisit.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => CustomerVisit.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   // ============================================================
@@ -598,9 +615,7 @@ class ApiClient {
   // ============================================================
   static Future<List<Supplier>> fetchSuppliers() async {
     final data = await get('/suppliers/');
-    return (data as List)
-        .map((e) => Supplier.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => Supplier.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<Supplier> createSupplier({
@@ -623,9 +638,7 @@ class ApiClient {
   // ============================================================
   static Future<List<PurchaseOrder>> fetchPurchaseOrders() async {
     final data = await get('/purchase-orders/');
-    return (data as List)
-        .map((e) => PurchaseOrder.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => PurchaseOrder.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<PurchaseOrder> receivePurchaseOrder({
@@ -643,9 +656,7 @@ class ApiClient {
   // ============================================================
   static Future<List<ReturnRefund>> fetchReturns() async {
     final data = await get('/returns/');
-    return (data as List)
-        .map((e) => ReturnRefund.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => ReturnRefund.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<ReturnRefund> createReturn({
@@ -666,9 +677,7 @@ class ApiClient {
   // ============================================================
   static Future<List<DrugClass>> fetchDrugClasses() async {
     final data = await get('/drugs/classes');
-    return (data as List)
-        .map((e) => DrugClass.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => DrugClass.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<DrugClass> createDrugClass(String name) async {
@@ -678,9 +687,7 @@ class ApiClient {
 
   static Future<List<DrugMolecule>> fetchDrugMolecules(int classId) async {
     final data = await get('/drugs/classes/$classId/molecules');
-    return (data as List)
-        .map((e) => DrugMolecule.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => DrugMolecule.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<DrugMolecule> createDrugMolecule({
@@ -720,36 +727,6 @@ class ApiClient {
       response.statusCode,
       'Upload failed: ${response.body}',
     );
-  }
-    // ============================================================
-  // AI — INVOICE EXTRACTION
-  // ============================================================
-   static Future<Map<String, dynamic>> extractInvoice(Uint8List bytes, String filename) async {
-    final uri = _uri('/ai/extract-invoice');
-    final request = http.MultipartRequest('POST', uri);
-
-    final token = await _getToken();
-    if (token != null) {
-      request.headers['Authorization'] = 'Bearer $token';
-    }
-    
-    // Use fromBytes instead of fromPath for Web compatibility
-    request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
-
-    final streamed = await request.send();
-    final response = await http.Response.fromStream(streamed);
-
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      return jsonDecode(response.body) as Map<String, dynamic>;
-    }
-    String msg = 'Extraction failed (${response.statusCode})';
-    try {
-      final decoded = jsonDecode(response.body);
-      if (decoded is Map && decoded['detail'] != null) {
-        msg = decoded['detail'].toString();
-      }
-    } catch (_) {}
-    throw ApiException(response.statusCode, msg);
   }
 
   // ============================================================
@@ -875,9 +852,7 @@ class ApiClient {
 
   static Future<List<ShiftReport>> fetchShiftHistory({int limit = 30}) async {
     final data = await get('/shifts/', query: {'limit': limit.toString()});
-    return (data as List)
-        .map((e) => ShiftReport.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => ShiftReport.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   // ============================================================
@@ -900,9 +875,7 @@ class ApiClient {
 
   static Future<List<StockTake>> fetchStockTakes({int limit = 30}) async {
     final data = await get('/stock-takes/', query: {'limit': limit.toString()});
-    return (data as List)
-        .map((e) => StockTake.fromJson(e as Map<String, dynamic>))
-        .toList();
+    return (data as List).map((e) => StockTake.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   static Future<StockTake> fetchStockTake(int id) async {
@@ -943,9 +916,6 @@ class ApiClient {
   }
 }
 
-// ============================================================
-// EXCEPTION
-// ============================================================
 class ApiException implements Exception {
   final int statusCode;
   final String message;

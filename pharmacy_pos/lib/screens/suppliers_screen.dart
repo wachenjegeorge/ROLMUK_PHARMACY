@@ -28,13 +28,15 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
     setState(() => _loading = true);
     try {
       final suppliers = await ApiClient.fetchSuppliers();
+      if (!mounted) return;
       setState(() => _suppliers = suppliers);
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to load suppliers')),
       );
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -53,15 +55,17 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
       _emailController.clear();
       _addressController.clear();
       await _loadSuppliers();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Supplier added')),
       );
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to add supplier')),
       );
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 

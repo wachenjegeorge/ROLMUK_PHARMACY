@@ -40,6 +40,7 @@ dependencies:
   barcode_scan2: ^4.2.1   # for barcode scanning
   image_picker: ^1.0.4     # for prescription uploads
   printing: ^5.11.1
+  http_parser: ^4.0.2
 dev_dependencies:
   flutter_test:
     sdk: flutter
